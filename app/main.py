@@ -9,6 +9,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.analytics import get_device_analytics
 from app.database import DEFAULT_DATABASE_PATH, connect, initialize_database
 from app.schemas import DeviceCreate, DeviceRead
 
@@ -69,6 +70,10 @@ def create_app(database_path: Path = DEFAULT_DATABASE_PATH, seed: bool = True) -
     @application.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @application.get("/analytics/devices")
+    def device_analytics(request: Request) -> dict:
+        return get_device_analytics(request.app.state.database_path)
 
     @application.post("/devices", response_model=DeviceRead, status_code=201)
     def create_device(payload: DeviceCreate, request: Request) -> DeviceRead:

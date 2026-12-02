@@ -10,6 +10,32 @@ export interface Device {
   created_at: string
 }
 
+export interface DeviceAnalytics {
+  total_devices: number
+  online_devices: number
+  offline_devices: number
+  counts_by_type: Partial<Record<DeviceType, Record<DeviceStatus, number>>>
+  counts_by_status: Record<DeviceStatus, number>
+  total_alerts: number
+  alerts_per_device: AlertCount[]
+  repeated_alert_devices: AlertCount[]
+  latest_alerts: LatestAlert[]
+}
+
+export interface AlertCount {
+  device_id: number
+  device_name: string
+  alert_count: number
+}
+
+export interface LatestAlert {
+  id: number
+  device_id: number
+  device_name: string
+  message: string
+  created_at: string
+}
+
 interface DeviceFilters {
   search?: string
   status?: string
@@ -37,6 +63,10 @@ export async function getDevices(filters: DeviceFilters = {}, signal?: AbortSign
   if (filters.deviceType) parameters.set('device_type', filters.deviceType)
   const query = parameters.size ? `?${parameters.toString()}` : ''
   return readResponse<Device[]>(await fetch(`/api/devices${query}`, { signal }))
+}
+
+export async function getAnalytics(signal?: AbortSignal): Promise<DeviceAnalytics> {
+  return readResponse<DeviceAnalytics>(await fetch('/api/analytics/devices', { signal }))
 }
 
 export async function createDevice(payload: Pick<Device, 'name' | 'device_type' | 'ip_address'>): Promise<Device> {

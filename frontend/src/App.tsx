@@ -13,7 +13,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react'
-import { createDevice, getDevices, type Device, type DeviceType } from './api'
+import { createDevice, getAnalytics, getDevices, type Device, type DeviceAnalytics, type DeviceType } from './api'
 import './App.css'
 
 const deviceTypes: DeviceType[] = ['router', 'switch', 'server']
@@ -31,7 +31,23 @@ function App() {
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
+  const [analytics, setAnalytics] = useState<DeviceAnalytics | null>(null)
+  const [analyticsLoading, setAnalyticsLoading] = useState(true)
+  const [analyticsError, setAnalyticsError] = useState('')
   const deferredSearch = useDeferredValue(search)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setAnalyticsLoading(true)
+    setAnalyticsError('')
+    getAnalytics(controller.signal)
+      .then(setAnalytics)
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) setAnalyticsError(cause instanceof Error ? cause.message : 'Unable to load analytics.')
+      })
+      .finally(() => { if (!controller.signal.aborted) setAnalyticsLoading(false) })
+    return () => controller.abort()
+  }, [refreshKey])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -56,8 +72,6 @@ function App() {
     return () => controller.abort()
   }, [deferredSearch, status, deviceType, refreshKey])
 
-  const onlineCount = inventory.filter((device) => device.status === 'online').length
-  const offlineCount = inventory.length - onlineCount
   const hasFilters = Boolean(search || status || deviceType)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -133,10 +147,35 @@ function App() {
           </div>
 
           <div className="summary-grid" aria-label="Full inventory summary">
-            <SummaryTile label="Total devices" value={inventory.length} icon={<Cpu size={18} />} tone="ink" />
-            <SummaryTile label="Online" value={onlineCount} icon={<Activity size={18} />} tone="green" detail="Operational" />
-            <SummaryTile label="Offline" value={offlineCount} icon={<CircleAlert size={18} />} tone="orange" detail="Needs attention" />
+            <SummaryTile label="Total devices" value={!analyticsError && analytics ? analytics.total_devices : null} icon={<Cpu size={18} />} tone="ink" />
+            <SummaryTile label="Online" value={!analyticsError && analytics ? analytics.online_devices : null} icon={<Activity size={18} />} tone="green" detail="Operational" />
+            <SummaryTile label="Offline" value={!analyticsError && analytics ? analytics.offline_devices : null} icon={<CircleAlert size={18} />} tone="orange" detail="Needs attention" />
           </div>
+
+          <section className="analytics-section" aria-labelledby="device-analytics-title">
+            <div className="analytics-heading"><div><h2 id="device-analytics-title">Device analytics</h2><p>Distribution by type and status</p></div><div className="analytics-legend"><span className="legend-online" />Online <span className="legend-offline" />Offline</div></div>
+            {analyticsLoading ? <p className="analytics-state" role="status">Loading analytics...</p> : analyticsError ? <p className="analytics-error" role="alert">{analyticsError}</p> : analytics && (
+              analytics.total_devices === 0 ? <p className="analytics-state">No devices registered yet.</p> :
+                <div className="distribution-list">{deviceTypes.map((type) => {
+                  const counts = analytics.counts_by_type[type] ?? { online: 0, offline: 0 }
+                  const total = counts.online + counts.offline
+                  const maxTotal = Math.max(...deviceTypes.map((item) => {
+                    const group = analytics.counts_by_type[item]
+                    return group ? group.online + group.offline : 0
+                  }), 1)
+                  return <div className="distribution-row" key={type}><span className="distribution-name">{capitalize(type)}</span><div className="distribution-track" aria-label={`${capitalize(type)}: ${counts.online} online, ${counts.offline} offline`}><span className="bar-online" style={{ width: `${counts.online / maxTotal * 100}%` }} /><span className="bar-offline" style={{ width: `${counts.offline / maxTotal * 100}%` }} /></div><span className="distribution-count">{counts.online} / {counts.offline} <span>({total})</span></span></div>
+                })}</div>
+            )}
+          </section>
+
+          <section className="analytics-section" aria-labelledby="alert-analytics-title">
+            <div className="analytics-heading"><div><h2 id="alert-analytics-title">Alert analytics</h2><p>Repeated alerts and latest events</p></div></div>
+            {analyticsLoading ? <p className="analytics-state" role="status">Loading alerts...</p> : analyticsError ? <p className="analytics-error" role="alert">{analyticsError}</p> : analytics && <>
+              <div className="alert-totals"><div><span>Total alerts</span><strong>{analytics.total_alerts}</strong></div><div><span>Devices with repeated alerts</span><strong>{analytics.repeated_alert_devices.length}</strong></div></div>
+              <div className="alert-columns"><div className="alert-group"><h3>Repeated-alert devices</h3>{analytics.repeated_alert_devices.length ? <div className="alert-table-wrap"><table className="alert-table"><thead><tr><th>DEVICE</th><th>ALERTS</th></tr></thead><tbody>{analytics.repeated_alert_devices.map((device) => <tr key={device.device_id}><td>{device.device_name}</td><td>{device.alert_count}</td></tr>)}</tbody></table></div> : <p className="analytics-state">No repeated alerts.</p>}</div>
+              <div className="alert-group"><h3>Latest alerts</h3>{analytics.latest_alerts.length ? <div className="latest-alerts">{analytics.latest_alerts.map((alert) => <article className="latest-alert" key={alert.id}><div><strong>{alert.device_name}</strong><time>{alert.created_at}</time></div><p>{alert.message}</p></article>)}</div> : <p className="analytics-state">No alerts recorded.</p>}</div></div>
+            </>}
+          </section>
 
           <section className="inventory-panel" aria-labelledby="inventory-title">
             <div className="panel-heading">
@@ -239,8 +278,8 @@ function App() {
   )
 }
 
-function SummaryTile({ label, value, icon, tone, detail }: { label: string; value: number; icon: ReactNode; tone: string; detail?: string }) {
-  return <article className={`summary-tile tile-${tone}`}><div className="tile-top"><span>{label}</span><span className="tile-icon">{icon}</span></div><div className="tile-value">{value.toString().padStart(2, '0')}</div><div className="tile-detail">{detail || 'Across all locations'}</div></article>
+function SummaryTile({ label, value, icon, tone, detail }: { label: string; value: number | null; icon: ReactNode; tone: string; detail?: string }) {
+  return <article className={`summary-tile tile-${tone}`}><div className="tile-top"><span>{label}</span><span className="tile-icon">{icon}</span></div><div className="tile-value">{value === null ? '--' : value.toString().padStart(2, '0')}</div><div className="tile-detail">{detail || 'Across all locations'}</div></article>
 }
 
 function DeviceIcon({ type }: { type: DeviceType }) {
